@@ -1,4 +1,5 @@
-﻿using System.IO;
+using System.IO;
+using System.Security.Cryptography.X509Certificates;
 using Xunit;
 
 namespace AuthenticodeExaminer.Tests
@@ -52,6 +53,18 @@ namespace AuthenticodeExaminer.Tests
             var inspector = new FileInspector(Path.Combine("inputs", "AuthenticodeExaminer-bad.dl_"));
             var signatures = inspector.GetSignatures();
             Assert.NotEmpty(signatures);
+        }
+
+        [Theory]
+        [InlineData("CefSharp.dl_", "CN=sli.do s.r.o., O=sli.do s.r.o., STREET=Vajnorska 100/A, L=Bratislava, S=Bratislava, C=SK")]
+        [InlineData("NetOffice_v1.9.8.dl_", "CN=Jozef Izso, O=Jozef Izso, L=Bratislava, S=Bratislava, C=SK")]
+        public static void ShouldExtractSigningCertificateForAzureArtifactSignedFiles(string fileName, string expectedSubject)
+        {
+            var inspector = new FileInspector(Path.Combine("inputs", fileName));
+            var signature = Assert.Single(inspector.GetSignatures());
+
+            var certificate = Assert.IsType<X509Certificate2>(signature.SigningCertificate);
+            Assert.Equal(expectedSubject, certificate.Subject);
         }
     }
 }
