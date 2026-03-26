@@ -215,11 +215,11 @@ namespace AuthenticodeExaminer
     /// </summary>
     public sealed class CmsSignature : CmsSignatureBase
     {
-        internal CmsSignature(SignatureKind kind, CryptMsgSafeHandle messageHandle, LocalBufferSafeHandle signerHandle, byte[]? content)
+        internal CmsSignature(SignatureKind kind, CryptMsgSafeHandle messageHandle, LocalBufferSafeHandle signerHandle, uint signerIndex, byte[]? content)
         {
             Content = content;
             Kind = kind;
-            InitFromHandles(messageHandle, signerHandle);
+            InitFromHandles(messageHandle, signerHandle, signerIndex);
         }
 
         internal unsafe CmsSignature(AsnEncodedData data, SignatureKind kind)
@@ -269,11 +269,11 @@ namespace AuthenticodeExaminer
                 {
                     throw new InvalidOperationException();
                 }
-                InitFromHandles(msgHandle, signerHandle);
+                InitFromHandles(msgHandle, signerHandle, 0);
             }
         }
 
-        private void InitFromHandles(CryptMsgSafeHandle messageHandle, LocalBufferSafeHandle signerHandle)
+        private void InitFromHandles(CryptMsgSafeHandle messageHandle, LocalBufferSafeHandle signerHandle, uint signerIndex)
         {
             var signerInfo = Marshal.PtrToStructure<CMSG_SIGNER_INFO>(signerHandle.DangerousGetHandle());
             Signature = ReadBlob(signerInfo.EncryptedHash);
@@ -287,12 +287,53 @@ namespace AuthenticodeExaminer
             {
                 Certificate = FindCertificate((X509IssuerSerial)subjectId.Value, certs);
             }
+            if (Certificate is null && TryDecodeSignedCms(messageHandle, out var signedCms))
+            {
+                MergeCertificates(certs, signedCms.Certificates);
+                if (signerIndex < signedCms.SignerInfos.Count)
+                {
+                    Certificate = signedCms.SignerInfos[(int)signerIndex].Certificate;
+                }
+            }
             AdditionalCertificates = certs;
             DigestAlgorithm = new Oid(signerInfo.HashAlgorithm.pszObjId);
             HashEncryptionAlgorithm = new Oid(signerInfo.HashEncryptionAlgorithm.pszObjId);
             SerialNumber = ReadBlob(signerInfo.SerialNumber);
             UnsignedAttributes = ReadAttributes(signerInfo.UnauthAttrs);
             SignedAttributes = ReadAttributes(signerInfo.AuthAttrs);
+        }
+
+        private static void MergeCertificates(X509Certificate2Collection destination, X509Certificate2Collection source)
+        {
+            foreach (var certificate in source)
+            {
+                var thumbprint = certificate.Thumbprint;
+                if (thumbprint is null || destination.Find(X509FindType.FindByThumbprint, thumbprint, false).Count == 0)
+                {
+                    destination.Add(certificate);
+                }
+            }
+        }
+
+        private static bool TryDecodeSignedCms(CryptMsgSafeHandle messageHandle, out SignedCms signedCms)
+        {
+            signedCms = new SignedCms();
+            var encodedMessageSize = 0u;
+            if (!Crypt32.CryptMsgGetParam(messageHandle, CryptMsgParamType.CMSG_ENCODED_MESSAGE, 0, LocalBufferSafeHandle.Zero, ref encodedMessageSize))
+            {
+                return false;
+            }
+
+            using var encodedMessageHandle = LocalBufferSafeHandle.Alloc(encodedMessageSize);
+            if (!Crypt32.CryptMsgGetParam(messageHandle, CryptMsgParamType.CMSG_ENCODED_MESSAGE, 0, encodedMessageHandle, ref encodedMessageSize))
+            {
+                return false;
+            }
+
+            var encodedMessage = new byte[encodedMessageSize];
+            Marshal.Copy(encodedMessageHandle.DangerousGetHandle(), encodedMessage, 0, encodedMessage.Length);
+            signedCms.Decode(encodedMessage);
+            return true;
         }
 
         /// <inheritdoc />

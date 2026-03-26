@@ -88,7 +88,7 @@ namespace AuthenticodeExaminer
                 {
                     continue;
                 }
-                var signature = new CmsSignature(SignatureKind.Signature, messageHandle, signerHandle, content);
+                var signature = new CmsSignature(SignatureKind.Signature, messageHandle, signerHandle, i, content);
                 signatures.Add(signature);
             }
             return signatures.AsReadOnly();
